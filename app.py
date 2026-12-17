@@ -6,20 +6,47 @@ for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import pandas as pd
 import streamlit as st
-from bank import DATA, FEATURES, MODELS, alerts, compare, decode, read, review, scores, train
 
 st.set_page_config(page_title="Smart Blood Bank", page_icon=":material/bloodtype:", layout="wide")
+CUTOFFS = {"ANN": 0.5, "SVM": 0, "GA_ANN": 0.5, "GA_SVM": 0}
 LABELS = ["ANN", "Linear SVM", "GA + ANN", "GA + Linear SVM"]
 
 
 @st.cache_resource(max_entries=1)
 def load_data(version):
-    return read("expert.csv")
+    batches = pd.read_csv("Datasets/expert.csv", parse_dates=["date"], engine="python", chunksize=512)
+    return pd.concat(batches, ignore_index=True)
 
 
 @st.cache_resource(max_entries=1, show_spinner="Training the four classifiers…")
 def fit_models(version):
-    return [train(df, "ANN"), train(df, "SVM"), train(df, "ANN", *settings), train(df, "SVM", *settings)]
+    from sklearn.neural_network import MLPClassifier
+    from sklearn.svm import LinearSVC
+    from sklearn.utils.class_weight import compute_sample_weight
+
+    y = train.shortage_flag
+    weights = compute_sample_weight("balanced", y)
+    X = train.filter(like="x_")
+    reduced = X.loc[:, X.columns.str.split(".").str[0].isin(features)]
+    models = []
+    for data, size, c in [(X, 16, 1), (reduced, hidden, penalty)]:
+        ann = MLPClassifier(hidden_layer_sizes=(size,), batch_size=256, learning_rate_init=0.005,
+                            max_iter=120, tol=0.002, n_iter_no_change=5, random_state=42)
+        models.append(ann.fit(data, y, sample_weight=weights))
+        models.append(LinearSVC(C=c, class_weight="balanced", random_state=42).fit(data, y))
+    return models
+
+
+def review(row):
+    ann, svm = row.GA_ANN >= 0.5, row.GA_SVM >= 0
+    low = row.opening_stock_units < row.demand_7
+    if ann and svm and low:
+        return "R1", "Review now", "Both models flag a shortage and stock is below average demand."
+    if ann or svm:
+        return "R2", "Verify stock", "At least one model flags a shortage. Check expected collections."
+    if low:
+        return "R3", "Monitor", "Stock is below average demand despite two negative forecasts."
+    return "R4", "Routine", "Neither model flags a shortage and stock covers average demand."
 
 
 def metrics(items):
@@ -64,48 +91,60 @@ def prediction():
         key = hospital + group
         row.opening_stock_units = a.number_input("Opening stock", 0, value=int(row.opening_stock_units), key=key+"stock")
         row.demand_7 = b.number_input("Seven-day mean demand", 0., value=float(row.demand_7), key=key+"mean")
-        for name, model in zip(MODELS, fit_models(version)):
-            row[name] = scores(model, row.to_frame().T)[0]
+        for col in ["opening_stock_units", "demand_7"]:
+            row["x_" + col] = (row[col] - train[col].mean()) / train[col].std(ddof=0)
+        for name, model in zip(CUTOFFS, fit_models(version)):
+            x = row[model.feature_names_in_].to_frame().T.astype(float)
+            row[name] = model.predict_proba(x)[0, 1] if name.endswith("ANN") else model.decision_function(x)[0]
     rule, action, reason = review(row)
     metrics({"Opening units": int(row.opening_stock_units), "Mean daily demand": f"{row.demand_7:.2f}",
              "Review level": rule})
     with st.container(border=True):
         st.subheader(action)
         st.write(reason)
-    predictions = ["Shortage" if alerts(m, row[m]) else "No shortage" for m in MODELS]
+    predictions = ["Shortage" if row[m] >= limit else "No shortage" for m, limit in CUTOFFS.items()]
     st.dataframe(pd.DataFrame({"Model": LABELS, "Prediction": predictions,
-                               "Score": [round(row[m], 3) for m in MODELS]}), hide_index=True)
+                               "Score": [round(row[m], 3) for m in CUTOFFS]}), hide_index=True)
     st.caption("ANN flags scores ≥ 0.5. Linear SVM flags margins ≥ 0. Scores are not calibrated probabilities.")
 
 
 def comparison():
     st.title("Model comparison")
     st.caption("31 May – 29 June 2026  ·  All hospitals and groups  ·  2,400 held-out records")
-    results = compare(df)
-    results.index = LABELS
+    from sklearn import metrics as sk
+    test = df[df.split == "test"]
+    y = test.shortage_flag
+    scores = []
+    for name, cutoff in CUTOFFS.items():
+        s = test[name]
+        pred = s >= cutoff
+        p, r, f, _ = sk.precision_recall_fscore_support(y, pred, average="binary")
+        precision, recall, _ = sk.precision_recall_curve(y, s)
+        scores.append([p, r, f, sk.roc_auc_score(y, s), sk.auc(recall, precision), sk.accuracy_score(y, pred)])
+    results = pd.DataFrame(scores, index=LABELS, columns=["Precision", "Recall", "F1", "ROC-AUC", "PR-AUC", "Accuracy"])
     st.dataframe(results.round(3), width="stretch")
     st.bar_chart(results[["Precision", "Recall", "F1"]], stack=False, height=300)
     st.subheader("Shortage alerts")
-    test = df[df.split == "test"]
-    actual = test.shortage_flag.eq(1)
+    actual = y.eq(1)
     rows = []
-    for name, label in zip(MODELS + ["R1"], LABELS + ["Expert system · R1"]):
-        flag = test.rule.eq("R1") if name == "R1" else alerts(name, test[name]).eq(1)
+    for name, label in zip([*CUTOFFS, "R1"], LABELS + ["Expert system · R1"]):
+        flag = test.rule.eq("R1") if name == "R1" else test[name] >= CUTOFFS[name]
         rows.append([label, (flag & actual).sum(), (~flag & actual).sum(), (flag & ~actual).sum()])
     table(pd.DataFrame(rows, columns=["Model", "Detected", "Missed", "False alarms"]), "alerts.csv")
 
 
 def optimization():
     st.title("Genetic algorithm")
-    features, hidden, penalty = settings
+    from sklearn.metrics import f1_score
     st.write("Six candidates per generation compete on the mean validation F1 of the ANN and Linear SVM.")
-    metrics({"Selected features": f"{len(features)} of {len(FEATURES)}", "ANN neurons": hidden, "SVM C": penalty})
+    metrics({"Selected features": f"{len(features)} of 9", "ANN neurons": hidden, "SVM C": penalty})
     st.subheader("Selected inputs")
-    st.write(" · ".join(f.replace("_", " ").title() for f in features))
+    st.write(" · ".join(f[2:].replace("_", " ").title() for f in features))
     st.caption("Opening stock is required. The search can switch each other feature on or off.")
     st.subheader("Validation F1 before and after selection")
-    scores_f1 = compare(df, split="validation").F1
-    values = pd.DataFrame({"Baseline": scores_f1.iloc[:2].values, "GA": scores_f1.iloc[2:].values}, index=LABELS[:2])
+    valid = df[df.split == "validation"]
+    f1 = [f1_score(valid.shortage_flag, valid[m] >= threshold) for m, threshold in CUTOFFS.items()]
+    values = pd.DataFrame({"Baseline": f1[:2], "GA": f1[2:]}, index=LABELS[:2])
     st.bar_chart(values, stack=False, height=260, color=["#3757AE", "#07867C"])
     st.dataframe(values.round(3))
     st.caption("Selection uses 1–30 May. See Model comparison for independent test results.")
@@ -137,10 +176,13 @@ def selected(rows):
 
 
 try:
-    version = (DATA / "expert.csv").stat().st_mtime_ns
+    version = os.stat("Datasets/expert.csv").st_mtime_ns
     df = load_data(version)
     plan = df[df.split == "future"]
-    settings = decode(list(map(int, plan.configuration.iloc[0][1:])))
+    train = df[df.split == "train"]
+    config = plan.iloc[0]
+    features = config.inputs.split()
+    hidden, penalty = int(config.neurons), float(config.C)
 except (OSError, MemoryError, ValueError, AttributeError, IndexError):
     st.error("Could not load Datasets/expert.csv. Check available memory and run notebooks 01–05 in order.")
     st.stop()

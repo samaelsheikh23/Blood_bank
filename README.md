@@ -6,7 +6,7 @@ The [source data](Datasets/smart_blood_bank_dataset.csv) covers 10 hospitals, 8 
 
 ## Run the dashboard
 
-Use Python 3.11 or newer in a virtual environment. The included [expert.csv](Datasets/expert.csv) lets you open the dashboard immediately.
+Use Python 3.11 or newer in a virtual environment. Run Streamlit from the project root so pandas can read `Datasets/expert.csv`. The included [expert.csv](Datasets/expert.csv) lets you open the dashboard immediately.
 
 ```bash
 git clone https://github.com/samaelsheikh23/Blood_bank.git
@@ -29,7 +29,7 @@ Custom predictions retrain the models in memory on first use. Changes affect onl
 
 ## Study the five notebooks
 
-Install the notebook dependencies with `python -m pip install -r requirements-notebooks.txt`. In a Jupyter-compatible editor, use the project root or [Notebooks](Notebooks/) as the working directory. Select the same Python environment and run each notebook from top to bottom.
+Install the notebook dependencies with `python -m pip install -r requirements-notebooks.txt`. In a Jupyter-compatible editor, open [Notebooks](Notebooks/) as the working directory and select the same Python environment. Run the five notebooks in order. Each notebook starts with a direct pandas read, for example `pd.read_csv("../Datasets/prepared.csv")`.
 
 | Step | Main task | Saved dataset |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Install the notebook dependencies with `python -m pip install -r requirements-no
 | [04 · Genetic algorithm](Notebooks/04_Genetic_Algorithm.ipynb) | Select features and tune the two models together | [ga.csv](Datasets/ga.csv) |
 | [05 · Expert system](Notebooks/05_Expert_System.ipynb) | Apply the rules and evaluate all four classifiers and the urgent alert | [expert.csv](Datasets/expert.csv) |
 
-[bank.py](bank.py) holds the shared training, scoring and rule functions. Each notebook reads the previous file and saves one cumulative CSV. Rerun later steps after changing an earlier one.
+Each notebook contains its own code and saves one CSV. Notebook 01 prepares the `x_` columns once, including scaled numbers and one-hot indicators. The ANN, SVM and genetic algorithm select those columns with `df.filter(like="x_")`. Notebook 05 adds the rules, explanations and test comparison. Rerun the later notebooks after changing any step.
 
 ### How the experiment works
 
