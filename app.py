@@ -15,7 +15,7 @@ import streamlit as st
 
 st.set_page_config(page_title="Smart Blood Bank", page_icon=":material/bloodtype:", layout="wide")
 
-SOURCE = Path(__file__).resolve().parents[1] / "Datasets" / "expert.csv"
+SOURCE = Path(__file__).resolve().parent / "Datasets" / "expert.csv"
 BLUE, TEAL, RED, GOLD = "#3757AE", "#07867C", "#CD354E", "#D88316"
 RISKS = ["Critical", "Warning", "Safe"]
 GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"]
