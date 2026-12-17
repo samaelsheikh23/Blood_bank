@@ -256,18 +256,26 @@ def distribution():
         st.info("No transfers are proposed for this selection.")
     else:
         totals = sample.groupby("hospital_name", as_index=False)[["need", "unmet"]].sum()
-        long = totals.loc[totals.need > 0].rename(columns={"need": "Before", "unmet": "After"}).melt(
-            "hospital_name", var_name="Plan", value_name="Units")
+        gaps = totals.loc[totals.need > 0].rename(columns={"need": "Before", "unmet": "After"})
+        long = gaps.melt("hospital_name", var_name="Plan", value_name="Units")
         with st.container(border=True):
             st.subheader("Projected gaps by receiving hospital")
-            bars = alt.Chart(long).mark_bar(cornerRadiusEnd=4, height=15).encode(
-                y=alt.Y("hospital_name:N", title=None, axis=alt.Axis(labelLimit=180)),
-                yOffset=alt.YOffset("Plan:N", sort=["Before", "After"]),
-                x=alt.X("Units:Q", axis=alt.Axis(tickMinStep=1)),
-                color=alt.Color("Plan:N", scale=alt.Scale(domain=["Before","After"], range=[RED,TEAL]),
+            order = ["Before", "After"]
+            base = alt.Chart(long).encode(
+                y=alt.Y("hospital_name:N", title=None, axis=alt.Axis(labelLimit=180, labelPadding=10),
+                        scale=alt.Scale(paddingInner=0.26, paddingOuter=0.15)),
+                yOffset=alt.YOffset("Plan:N", sort=order),
+                x=alt.X("Units:Q", title="Units", axis=alt.Axis(tickMinStep=1, tickCount=5),
+                        scale=alt.Scale(domain=[0, float(gaps.Before.max()) * 1.2], nice=False)),
+                color=alt.Color("Plan:N", scale=alt.Scale(domain=order, range=[RED, TEAL]),
                                 legend=alt.Legend(title=None, orient="top")),
-                tooltip=["Plan:N","Units:Q"])
-            st.altair_chart(bars.properties(height=max(95, len(long)*27)), width="stretch")
+                tooltip=[alt.Tooltip("hospital_name:N", title="Hospital"), "Plan:N", "Units:Q"])
+            bars = base.mark_bar(cornerRadiusEnd=4, size=14)
+            labels = base.mark_text(align="left", dx=6, fontWeight="bold", fontSize=13).encode(
+                text=alt.Text("Units:Q", format=".0f"))
+            # Reserve room for the legend and axes as well as two rows per hospital.
+            chart = (bars + labels).properties(height=110 + 80 * len(gaps))
+            st.altair_chart(chart, width="stretch")
             st.caption("A zero after the proposed movement means the estimated gap is fully covered.")
         st.subheader("Proposed routes")
         for col in ["from_id", "to_id"]:
