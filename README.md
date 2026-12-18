@@ -1,86 +1,276 @@
-# Smart Blood Bank DSS
+# 🩸 Smart Blood Bank DSS
+### Predicting Next-Day Blood Shortages & Optimizing Blood Distribution
 
-**Can we flag a shortage before the day starts?** This Streamlit project compares a neural network and a linear support vector machine on the same yes/no question for each hospital and blood group. A genetic algorithm selects inputs and settings. Four expert rules turn the forecasts into a review queue.
+**Smart Blood Bank DSS** is a Decision Support System designed to predict next-day blood shortages, monitor daily inventory alerts, and optimize blood unit transfers between hospitals.
 
-The [source data](Datasets/smart_blood_bank_dataset.csv) covers 10 hospitals, 8 blood groups and 180 days. Only **463 of 14,400 records** show a shortage. Predicting "no shortage" every time would be 96.8% accurate while missing every shortage.
+The project combines:
+- **Exploratory Data Analysis & Preprocessing** (Phases 1–2)
+- **Single-Layer Perceptron** implemented from scratch with NumPy (Phase 3)
+- **Linear Support Vector Machine (SVM)** with balanced class weights (Phase 4)
+- **Genetic Algorithm (GA)** for donor-to-recipient blood distribution optimization (Phase 5)
+- **Rule-Based Expert System** for daily inventory alerts (Phase 6)
+- An interactive **Streamlit Dashboard** tying all six phases together
 
-## Run the dashboard
+---
 
-Use Python 3.11 or newer in a virtual environment. Run Streamlit from the project root so pandas can read `Datasets/expert.csv`. The included [expert.csv](Datasets/expert.csv) lets you open the dashboard immediately.
+## 🎯 Project Objectives
 
-```bash
-git clone https://github.com/samaelsheikh23/Blood_bank.git
-cd Blood_bank
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
+- Understand and validate daily blood bank inventory data across multiple hospitals and blood groups.
+- Predict **next-day blood shortages** (`target_next_day`) using a chronological train/test split.
+- Compare **Perceptron** and **Linear SVM** classifiers on an imbalanced dataset.
+- Optimize inter-hospital **blood unit distribution** using a Genetic Algorithm that minimizes Haversine transport distance.
+- Generate interpretable inventory alerts using a **rule-based Expert System**.
+- Provide an interactive **Streamlit Dashboard** reflecting all six phases.
+
+---
+
+## 📊 Dataset Overview
+
+The dataset (`smart_blood_bank_dataset.csv`) contains daily synthetic blood inventory records:
+
+| Description | Value |
+|---|---:|
+| Number of Hospitals | 10 (`H001`–`H010`) |
+| Number of Blood Groups | 8 (`A+`, `A-`, `AB+`, `AB-`, `B+`, `B-`, `O+`, `O-`) |
+| Date Range | `2026-01-01` to `2026-06-29` (180 days) |
+| Total Records | 14,400 rows × 16 columns |
+| Shortage Records (`shortage_flag = 1`) | 463 |
+| Non-Shortage Records (`shortage_flag = 0`) | 13,937 |
+
+Key columns include `date`, `hospital_id`, `hospital_name`, `latitude`, `longitude`, `blood_type`, `opening_stock_units`, `units_collected`, `units_requested`, `units_transfused`, `expired_units`, `closing_stock_units`, `shortage_units`, and `shortage_flag`.
+
+### Class Imbalance
+
+Only **463 out of 14,400** records represent a shortage (~3.2%). A model that always predicts "No Shortage" would appear highly accurate while completely missing real shortages. For this reason, the project evaluates **Precision, Recall, and F1-score** alongside **Accuracy** and the confusion matrix.
+
+---
+
+## 🗂️ Project Structure
+
+```text
+final_project/
+│
+└── Smart_Blood_Bank_DSS/
+    │
+    ├── gui/
+    │   └── app.py
+    │
+    ├── phase_1/
+    │   ├── Data_Understanding_&_EDA.ipynb
+    │   └── smart_blood_bank_dataset.csv
+    │
+    ├── phase_2/
+    │   ├── Preprocessing.ipynb
+    │   └── smart_blood_bank_dataset.csv
+    │
+    ├── phase_3/
+    │   ├── ANN_Perceptron.ipynb
+    │   └── prepared_data.npz
+    │
+    ├── phase_4/
+    │   ├── SVM_Implementation.ipynb
+    │   └── prepared_data.npz
+    │
+    ├── phase_5/
+    │   ├── Genetic_Algorithm.ipynb
+    │   └── smart_blood_bank_dataset.csv
+    │
+    ├── phase_6/
+    │   ├── Expert_sys.ipynb
+    │   └── smart_blood_bank_dataset.csv
+    │
+    ├── Smart_Blood_Bank_Models_Comparison.ipynb
+    ├── requirements.txt
+    └── README.md
 ```
 
-For Streamlit Community Cloud, choose `samaelsheikh23/Blood_bank`, branch `main` and entry point `app.py`.
+---
 
-| View | What to try |
-| --- | --- |
-| Dashboard | Filter by hospital, group and date range. Compare requests with collections and inspect closing stock. |
-| Prediction | Select University Hospital (H006) and O+. Opening stock is zero and recent demand averages 11 units. Change stock to 45 and see the review level move from R1 to R4. |
-| Model comparison | Compare the four classifiers on the same test records. Inspect misses and false alarms. |
-| Genetic algorithm | See which inputs and settings the search selected on validation dates. |
-| Expert system | Filter the 80 planning cases by hospital, group or rule. Download the review queue with explanations. |
+## 🔬 Project Development Phases
 
-Custom predictions retrain the models in memory on first use. Changes affect only the selected scenario.
+### Phase 1 – Data Understanding & Exploratory Data Analysis
 
-## Study the five notebooks
+**Notebook:** `phase_1/Data_Understanding_&_EDA.ipynb`
 
-Install the notebook dependencies with `python -m pip install -r requirements-notebooks.txt`. In a Jupyter-compatible editor, open [Notebooks](Notebooks/) as the working directory and select the same Python environment. Run the five notebooks in order. Each notebook starts with a direct pandas read, for example `pd.read_csv("../Datasets/prepared.csv")`.
+- Inspects dataset shape (`14,400 × 16`), schema, and summary statistics.
+- Checks data quality: missing values (`0`), duplicate rows (`0`), business-key duplicates (`date`, `hospital_id`, `blood_type`), and negative unit counts (`0`).
+- Verifies logical consistency of `shortage_units`, `shortage_flag`, and `closing_stock_units`.
+- Visualizes hospital/blood-type distributions, target imbalance, numeric histograms, outliers (boxplots), correlations, and temporal trends (monthly, day of week, daily).
 
-| Step | Main task | Saved dataset |
-| --- | --- | --- |
-| [01 · Data preparation](Notebooks/01_Data_Preparation.ipynb) | Check inventory balances, explore shortage rates and build lagged features | [prepared.csv](Datasets/prepared.csv) |
-| [02 · ANN](Notebooks/02_ANN.ipynb) | Train a weighted binary classifier with one hidden layer | [ann.csv](Datasets/ann.csv) |
-| [03 · Linear SVM](Notebooks/03_Linear_SVM.ipynb) | Fit a class-balanced linear classifier and compare validation scores | [svm.csv](Datasets/svm.csv) |
-| [04 · Genetic algorithm](Notebooks/04_Genetic_Algorithm.ipynb) | Select features and tune the two models together | [ga.csv](Datasets/ga.csv) |
-| [05 · Expert system](Notebooks/05_Expert_System.ipynb) | Apply the rules and evaluate all four classifiers and the urgent alert | [expert.csv](Datasets/expert.csv) |
+### Phase 2 – Data Preprocessing
 
-Each notebook contains its own code and saves one CSV. Notebook 01 prepares the `x_` columns once, including scaled numbers and one-hot indicators. The ANN, SVM and genetic algorithm select those columns with `df.filter(like="x_")`. Notebook 05 adds the rules, explanations and test comparison. Rerun the later notebooks after changing any step.
+**Notebook:** `phase_2/Preprocessing.ipynb`
 
-### How the experiment works
+- Sorts by `['hospital_id', 'blood_type', 'date']` and creates the next-day target:
+  - `target_next_day` = `shortage_flag` shifted by `-1` within each `(hospital_id, blood_type)` group.
+  - `target_date` = `date + 1 day`, `target_day_of_week`, `target_month`.
+- Drops last-day rows with missing targets: **14,400 → 14,320** records.
+- Renames current-day `shortage_flag` to `previous_day_shortage_flag`.
+- Uses **14 input features**:
+  - **Categorical (3):** `hospital_id`, `blood_type`, `target_day_of_week` → `OneHotEncoder(handle_unknown='ignore', sparse_output=False)` (**25** columns).
+  - **Numeric (11):** `latitude`, `longitude`, `opening_stock_units`, `units_collected`, `units_requested`, `units_transfused`, `expired_units`, `closing_stock_units`, `shortage_units`, `previous_day_shortage_flag`, `target_month` → `StandardScaler()` (**11** columns).
+  - Combined matrix: **36 features**.
+- Chronological **80/20 split** on `target_date` (`split_date = 2026-05-25`):
+  - **Train:** `11,440 × 36` (11,046 No Shortage / 394 Shortage)
+  - **Test:** `2,880 × 36` (2,811 No Shortage / 69 Shortage)
+- Saves the prepared arrays to `../phase_3/prepared_data.npz` (also stored in `phase_4/prepared_data.npz`).
 
-The target is `shortage_flag` (1 for a shortage, 0 otherwise). Inputs are opening stock, yesterday’s demand, seven-day means of demand, collections and expiries, weekday, month, hospital and blood group. Rolling windows stop at yesterday. Scaling and one-hot encoding use training rows only.
+### Phase 3 – Single-Layer Perceptron (from Scratch)
 
-| Dates in 2026 | Records | Use |
-| --- | ---: | --- |
-| 1–7 Jan | 560 | Build the first week of history |
-| 8 Jan–30 Apr | 9,040 | Train both models with balanced weights |
-| 1–30 May | 2,400 | Select the GA configuration |
-| 31 May–29 Jun | 2,400 | Test one day at a time using previous observations |
-| 30 Jun | 80 | Simulate tomorrow with unknown outcomes |
+**Notebook:** `phase_3/ANN_Perceptron.ipynb`
 
-Each chromosome has eight optional input bits and two settings bits. Opening stock is required. Six candidates compete over five generations using mean validation F1. The best two become parents. Crossover and mutation generate four children. The selected configuration uses **opening stock, seven-day mean demand, month and blood group**, 8 hidden neurons and SVM C = 1.
+- Implements a binary **Perceptron** using NumPy with a step activation function (`net >= 0 → 1`, else `0`).
+- Training settings: `weights = np.zeros(36)`, `bias = 0.0`, `learning_rate = 0.01`, `epochs = 50`.
+- Test evaluation (`2,880` records, `69` shortages):
+  - **Accuracy:** `91.60%`
+  - **Precision:** `20.07%`
+  - **Recall:** `84.06%`
+  - **F1-score (Shortage class):** `0.32`
+  - **Confusion Matrix:** `[[2580, 231], [11, 58]]`
 
-## Test results
+### Phase 4 – Support Vector Machine (Linear SVM)
 
-There were **43 actual shortages** in the final 30 days. The GA-selected ANN reduced false alarms from 189 to 113 and missed one shortage. Both linear SVM models detected all 43 shortages.
+**Notebook:** `phase_4/SVM_Implementation.ipynb`
 
-| Model | Precision | Recall | F1 | ROC-AUC | PR-AUC | False alarms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ANN | 0.185 | 1.000 | 0.313 | 0.979 | 0.392 | 189 |
-| Linear SVM | 0.185 | 1.000 | 0.312 | 0.984 | 0.461 | 190 |
-| GA + ANN | 0.271 | 0.977 | 0.424 | 0.980 | 0.395 | 113 |
-| GA + Linear SVM | 0.185 | 1.000 | 0.313 | 0.986 | 0.483 | 189 |
+- Trains `SVC(kernel='linear', C=1.0, class_weight='balanced')` on the same `prepared_data.npz` split.
+- Test evaluation (`2,880` records, `69` shortages):
+  - **Accuracy:** `91.39%`
+  - **Precision:** `21.77%`
+  - **Recall:** `100.00%`
+  - **F1-score (Shortage class):** `0.36`
+  - **Confusion Matrix:** `[[2563, 248], [0, 69]]`
 
-![Precision, recall and F1 for the four classifiers on held-out dates](docs/model-comparison.png)
+### Phase 5 – Genetic Algorithm (Blood Distribution Optimization)
 
-An ANN score of 0.5 or higher and an SVM margin of zero or higher trigger their respective alerts. Neither is a calibrated risk estimate. PR-AUC uses trapezoidal integration.
+**Notebook:** `phase_5/Genetic_Algorithm.ipynb`
 
-## How the expert system decides
+Unlike Phases 3–4 (which solve classification), Phase 5 solves an **optimization problem**: allocating surplus blood units from donor hospitals to recipient hospitals with shortages while minimizing total transport distance.
 
-The first matching rule wins. Low stock means opening units are below the previous seven days’ average demand.
+- **Scenario:** Latest date (`2026-06-29`), most frequent blood type (`A+`).
+  - **Donors** (`available_units = clip(closing_stock_units - units_requested, 0) > 0`): `H005 (18)`, `H007 (21)`, `H008 (32)`, `H009 (19)`, `H010 (10)`
+  - **Recipients** (`shortage_units > 0`): `H001 (3)`, `H006 (3)`
+- **GA Parameters:** `POP_SIZE = 6`, `PC = 0.8`, `PM = 0.01`, `GENERATIONS = 20`.
+- **Distance:** Haversine distance (km) computed from hospital `latitude` and `longitude`.
+- **Fitness Function:** `(1000 × total_covered) / (1 + total_distance)`.
+- **Operators:** Roulette Wheel selection, Single-Point crossover, Random mutation, constraint repair function, and elitism.
+- **Reported Best Solution:** `H005 → H001 (3 units)`, `H010 → H006 (3 units)` (`6/6` demand covered, Best Fitness = `105.0522`).
 
-| Rule | Condition | Action |
-| --- | --- | --- |
-| R1 | Both GA-selected models flag a shortage and stock is low | Review now |
-| R2 | At least one model flags a shortage after R1 is ruled out | Verify stock and expected collections |
-| R3 | Neither flags a shortage but stock is low | Monitor |
-| R4 | All other cases | Routine review |
+### Phase 6 – Expert System
 
-R1 captured 42 of the 43 test shortages with 113 false alarms. The remaining shortage fell under R2. On 30 June the simulated queue has 14 R1, one R2 and 65 R4 cases. No real outcomes are available for that date.
+**Notebook:** `phase_6/Expert_sys.ipynb`
 
-This academic simulation supports inventory analysis only. It does not authorize clinical decisions or arrange transfers.
+Evaluates the latest date (`2026-06-29`, **80 records** = 10 hospitals × 8 blood types) using rule-based conditions:
+
+| Condition | Alert |
+|---|---|
+| `shortage_units > 0` | `Shortage Alert` |
+| `closing_stock_units < units_requested` | `Low Stock Alert` |
+| `expired_units > 0` | `Expiration Alert` |
+| No alert condition triggered | `Sufficient Stock` |
+
+Multiple alerts can be assigned to the same record if multiple conditions are satisfied.
+
+---
+
+## 📈 Model Comparison Summary
+
+**Notebook:** `Smart_Blood_Bank_Models_Comparison.ipynb`
+
+Compares the classification models on the held-out chronological test set (`2,880` records, `69` actual shortages):
+
+| Model | Accuracy | Precision | Recall | F1-score (Class 1) | Detected (TP) | Missed (FN) | False Alarms (FP) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Perceptron (Phase 3) | 91.60% | 20.07% | 84.06% | 0.32 | 58 | 11 | 231 |
+| **Linear SVM (Phase 4)** | 91.39% | **21.77%** | **100.00%** | **0.36** | **69** | **0** | 248 |
+
+> **Note:** Phase 5 (Genetic Algorithm) is not directly comparable with classification metrics because it solves a blood distribution optimization problem rather than predicting shortages.
+
+---
+
+## 🖥️ Streamlit Dashboard
+
+**File:** `gui/app.py`
+
+The dashboard integrates all six phases in five views:
+
+1. **Dashboard (Phase 1):** Filter inventory by hospital, blood group, and date range; inspect KPIs, daily demand vs. collections, and closing stock by blood group with CSV export.
+2. **Prediction (Phases 2–4):** Predict next-day shortage for a selected hospital and blood group using both the Perceptron and Linear SVM, test custom what-if inventory scenarios, and view the Phase 6 Expert System alerts.
+3. **Model comparison (Phases 3–4):** Compare Perceptron vs. Linear SVM on the chronological test split, view confusion matrix counts, and inspect Perceptron training errors per epoch.
+4. **Genetic algorithm (Phase 5):** Run the Haversine-based blood distribution GA for any date and blood type with tunable `POP_SIZE`, `PC`, `PM`, and `GENERATIONS`; inspect donor/recipient allocation, distance matrix, and fitness convergence.
+5. **Expert system (Phase 6):** Evaluate rule-based alerts for any date, filter by alert type, visualize alert counts, and download results as CSV.
+
+---
+
+## ⚙️ Technologies & Libraries
+
+| Library / Tool | Purpose |
+|---|---|
+| Python | Main programming language |
+| NumPy | Numerical operations and Perceptron implementation |
+| Pandas | Data loading, manipulation, and feature engineering |
+| Scikit-learn | `OneHotEncoder`, `StandardScaler`, `SVC`, and evaluation metrics |
+| Matplotlib & Seaborn | Exploratory and model comparison visualizations |
+| Streamlit | Interactive web dashboard (`gui/app.py`) |
+| Jupyter Notebook | Phase-by-phase development and analysis |
+
+---
+
+## 🚀 Installation & Execution
+
+### 1. Navigate to the Project Directory
+
+```bash
+cd Smart_Blood_Bank_DSS
+```
+
+### 2. Create & Activate a Virtual Environment (Recommended)
+
+```bash
+python -m venv .venv
+```
+
+**Windows:**
+
+```bash
+.venv\Scripts\activate
+```
+
+**Linux / macOS:**
+
+```bash
+source .venv/bin/activate
+```
+
+### 3. Install Dependencies
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 4. Run the Streamlit Dashboard
+
+```bash
+python -m streamlit run gui/app.py
+```
+
+---
+
+## 📓 Running the Notebooks
+
+Run the notebooks in phase order:
+
+1. `phase_1/Data_Understanding_&_EDA.ipynb`
+2. `phase_2/Preprocessing.ipynb`
+3. `phase_3/ANN_Perceptron.ipynb`
+4. `phase_4/SVM_Implementation.ipynb`
+5. `phase_5/Genetic_Algorithm.ipynb`
+6. `phase_6/Expert_sys.ipynb`
+7. `Smart_Blood_Bank_Models_Comparison.ipynb` (expects `smart_blood_bank_dataset.csv` in the working directory)
+
+---
+
+## ⚠️ Limitations
+
+- The dataset is synthetic and heavily imbalanced toward non-shortage days (~3.2% shortages).
+- High recall in shortage detection comes with a notable number of false alarms.
+- The system is an academic decision-support prototype and does not replace professional medical or operational judgment.
