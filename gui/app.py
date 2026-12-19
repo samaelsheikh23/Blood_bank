@@ -31,9 +31,6 @@ st.markdown(
         [data-testid="stSidebar"] {
             background: linear-gradient(180deg, #0F172A 0%, #1E293B 100%);
         }
-        [data-testid="stSidebar"] * {
-            color: #F1F5F9 !important;
-        }
         [data-testid="stSidebar"] .stRadio [role="radiogroup"] label {
             padding: 0.4rem 0.65rem;
             border-radius: 0.5rem;
@@ -41,10 +38,6 @@ st.markdown(
         }
         [data-testid="stSidebar"] .stRadio [role="radiogroup"] label:hover {
             background: rgba(56, 189, 248, 0.15);
-        }
-        [data-testid="stSidebar"] [data-baseweb="select"] > div {
-            background-color: #1E293B !important;
-            border-color: #334155 !important;
         }
         [data-testid="stMetric"] {
             border-left: 4px solid #1E40AF;
