@@ -1,6 +1,7 @@
-"""Smart Blood Bank Decision Support System dashboard (aligned with phases 1-6)."""
+"""Smart Blood Bank Decision Support System dashboard (aligned with phases 1-7)."""
 import os
 import random
+import sqlite3
 from pathlib import Path
 
 for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -9,6 +10,7 @@ for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 import numpy as np
 import pandas as pd
 import streamlit as st
+from imblearn.over_sampling import SMOTENC
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVC
@@ -66,9 +68,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATASET_CANDIDATES = [
     PROJECT_ROOT / "phase_1" / "smart_blood_bank_dataset.csv",
     PROJECT_ROOT / "phase_2" / "smart_blood_bank_dataset.csv",
-    PROJECT_ROOT / "phase_5" / "smart_blood_bank_dataset.csv",
+    PROJECT_ROOT / "phase_3" / "smart_blood_bank_dataset.csv",
     PROJECT_ROOT / "phase_6" / "smart_blood_bank_dataset.csv",
+    PROJECT_ROOT / "phase_7" / "smart_blood_bank_dataset.csv",
+    PROJECT_ROOT / "smart_blood_bank_dataset.csv",
 ]
+DW_DB_PATH = PROJECT_ROOT / "phase_3" / "Smart_Blood_Bank_DW.db"
 
 CATEGORICAL_FEATURES = ["hospital_id", "blood_type", "target_day_of_week"]
 NUMERIC_FEATURES = [
@@ -108,7 +113,7 @@ def resolve_dataset_path() -> Path:
         if path.exists():
             return path
     raise FileNotFoundError(
-        "Could not find smart_blood_bank_dataset.csv inside phase_1/, phase_2/, phase_5/, or phase_6/."
+        "Could not find smart_blood_bank_dataset.csv inside the project root or phase folders."
     )
 
 
@@ -119,9 +124,9 @@ def load_dataset(path_str: str, mtime_ns: int) -> pd.DataFrame:
     return df
 
 
-@st.cache_resource(max_entries=1, show_spinner="Preparing features and training models…")
+@st.cache_resource(max_entries=1, show_spinner="Preparing features, balancing with SMOTENC, and training models…")
 def prepare_and_train(path_str: str, mtime_ns: int) -> dict:
-    """Replicate Phase 2 preprocessing, Phase 3 Perceptron, and Phase 4 Linear SVM."""
+    """Replicate Phase 2 preprocessing (with SMOTENC), Phase 4 Perceptron, and Phase 5 Linear SVM."""
     raw = pd.read_csv(path_str)
     raw["date"] = pd.to_datetime(raw["date"])
 
@@ -146,21 +151,37 @@ def prepare_and_train(path_str: str, mtime_ns: int) -> dict:
 
     X_train = X.loc[train_mask].copy()
     X_test = X.loc[test_mask].copy()
-    y_train = y.loc[train_mask].to_numpy()
-    y_test = y.loc[test_mask].to_numpy()
+    y_train_series = y.loc[train_mask].copy()
+    y_test = y.loc[test_mask].to_numpy(dtype=np.int64)
+
+    train_before_counts = {
+        0: int((y_train_series == 0).sum()),
+        1: int((y_train_series == 1).sum()),
+    }
+
+    # Phase 2: Handle class imbalance on the training split with SMOTENC
+    categorical_indices = [X_train.columns.get_loc(col) for col in CATEGORICAL_FEATURES]
+    smotenc = SMOTENC(categorical_features=categorical_indices, random_state=42)
+    X_train_balanced, y_train_balanced = smotenc.fit_resample(X_train, y_train_series)
+    y_train = np.asarray(y_train_balanced, dtype=np.int64)
+
+    train_after_counts = {
+        0: int((y_train == 0).sum()),
+        1: int((y_train == 1).sum()),
+    }
 
     encoder = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
-    X_train_encoded = encoder.fit_transform(X_train[CATEGORICAL_FEATURES])
+    X_train_encoded = encoder.fit_transform(X_train_balanced[CATEGORICAL_FEATURES])
     X_test_encoded = encoder.transform(X_test[CATEGORICAL_FEATURES])
 
     scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train[NUMERIC_FEATURES])
+    X_train_scaled = scaler.fit_transform(X_train_balanced[NUMERIC_FEATURES])
     X_test_scaled = scaler.transform(X_test[NUMERIC_FEATURES])
 
-    X_train_final = np.concatenate([X_train_scaled, X_train_encoded], axis=1)
-    X_test_final = np.concatenate([X_test_scaled, X_test_encoded], axis=1)
+    X_train_final = np.concatenate([X_train_scaled, X_train_encoded], axis=1).astype(np.float64)
+    X_test_final = np.concatenate([X_test_scaled, X_test_encoded], axis=1).astype(np.float64)
 
-    # Phase 3: Single-Layer Perceptron from scratch (NumPy)
+    # Phase 4: Single-Layer Perceptron from scratch (NumPy)
     weights = np.zeros(X_train_final.shape[1])
     bias = 0.0
     learning_rate = 0.01
@@ -184,7 +205,7 @@ def prepare_and_train(path_str: str, mtime_ns: int) -> dict:
     perceptron_scores = X_test_final @ weights + bias
     perceptron_pred = (perceptron_scores >= 0).astype(int)
 
-    # Phase 4: Linear SVM
+    # Phase 5: Linear SVM
     svm_model = SVC(kernel="linear", C=1.0, class_weight="balanced")
     svm_model.fit(X_train_final, y_train)
     svm_pred = svm_model.predict(X_test_final)
@@ -199,6 +220,8 @@ def prepare_and_train(path_str: str, mtime_ns: int) -> dict:
         "svm_model": svm_model,
         "X_train_shape": X_train_final.shape,
         "X_test_shape": X_test_final.shape,
+        "train_before_counts": train_before_counts,
+        "train_after_counts": train_after_counts,
         "y_train": y_train,
         "y_test": y_test,
         "perceptron_pred": perceptron_pred,
@@ -221,8 +244,76 @@ def expert_system_alerts(row: pd.Series) -> list[str]:
     return alerts
 
 
+@st.cache_resource(max_entries=1)
+def load_warehouse_summary(db_path_str: str, mtime_ns: int) -> dict:
+    """Load Phase 3 SQLite Data Warehouse metadata, mart, and OLAP summaries."""
+    conn = sqlite3.connect(db_path_str)
+    try:
+        tables = [
+            "Stg_Blood",
+            "Dim_Date",
+            "Dim_Hospital",
+            "Dim_Blood",
+            "Fact_Blood",
+            "Blood_Shortage_Mart",
+        ]
+        table_counts = {}
+        for t in tables:
+            count = pd.read_sql_query(f"SELECT COUNT(*) AS cnt FROM {t}", conn)["cnt"].iloc[0]
+            table_counts[t] = int(count)
+
+        mart = pd.read_sql_query("SELECT * FROM Blood_Shortage_Mart", conn)
+        by_blood = pd.read_sql_query(
+            """
+            SELECT blood_type, SUM(shortage_units) AS total_shortage
+            FROM Blood_Shortage_Mart
+            GROUP BY blood_type
+            ORDER BY total_shortage DESC
+            """,
+            conn,
+        )
+        by_hospital = pd.read_sql_query(
+            """
+            SELECT hospital_name, SUM(shortage_units) AS total_shortage
+            FROM Blood_Shortage_Mart
+            GROUP BY hospital_name
+            ORDER BY total_shortage DESC
+            """,
+            conn,
+        )
+        by_month = pd.read_sql_query(
+            """
+            SELECT month, SUM(units_requested) AS total_requested, SUM(shortage_units) AS total_shortage
+            FROM Blood_Shortage_Mart
+            GROUP BY month
+            ORDER BY month
+            """,
+            conn,
+        )
+        drilldown = pd.read_sql_query(
+            """
+            SELECT month, hospital_name, SUM(shortage_units) AS total_shortage
+            FROM Blood_Shortage_Mart
+            GROUP BY month, hospital_name
+            ORDER BY month, hospital_name
+            """,
+            conn,
+        )
+    finally:
+        conn.close()
+
+    return {
+        "table_counts": table_counts,
+        "mart": mart,
+        "by_blood": by_blood,
+        "by_hospital": by_hospital,
+        "by_month": by_month,
+        "drilldown": drilldown,
+    }
+
+
 def haversine_km(lat1, lon1, lat2, lon2) -> float:
-    """Phase 5 distance calculation between hospitals (in km)."""
+    """Phase 7 distance calculation between hospitals (in km)."""
     radius = 6371.0
     lat1, lon1, lat2, lon2 = map(np.radians, (lat1, lon1, lat2, lon2))
     dlat = lat2 - lat1
@@ -239,7 +330,7 @@ def run_genetic_algorithm(
     generations: int = 20,
     seed: int = 42,
 ) -> dict:
-    """Phase 5 Genetic Algorithm for donor-to-recipient blood distribution."""
+    """Phase 7 Genetic Algorithm for donor-to-recipient blood distribution."""
     random.seed(seed)
     np.random.seed(seed)
 
@@ -384,9 +475,131 @@ def filter_rows(rows: pd.DataFrame, hospital: str, group: str) -> pd.DataFrame:
     return rows
 
 
+def page_data_warehouse():
+    st.title("Data Warehouse & OLAP Analysis")
+    st.caption("Phase 3 · SQLite Star Schema, Blood Shortage Data Mart, and OLAP operations")
+
+    if not DW_DB_PATH.exists():
+        st.warning(
+            f"Could not find `{DW_DB_PATH.relative_to(PROJECT_ROOT)}`. "
+            "Run `phase_3/Data_warehouse.ipynb` first to build the SQLite warehouse."
+        )
+        return
+
+    dw = load_warehouse_summary(str(DW_DB_PATH), os.stat(DW_DB_PATH).st_mtime_ns)
+    counts = dw["table_counts"]
+
+    metrics_row(
+        {
+            "Staging (Stg_Blood)": f"{counts['Stg_Blood']:,}",
+            "Fact_Blood rows": f"{counts['Fact_Blood']:,}",
+            "Hospitals (Dim_Hospital)": counts["Dim_Hospital"],
+            "Dates (Dim_Date)": counts["Dim_Date"],
+        }
+    )
+
+    with st.expander("Star Schema & ETL Reconciliation", expanded=False):
+        schema_df = pd.DataFrame(
+            [
+                {"Table": name, "Role": role, "Row Count": counts[name]}
+                for name, role in [
+                    ("Stg_Blood", "Staging table (raw CSV)"),
+                    ("Dim_Date", "Dimension (date, day_of_week, month)"),
+                    ("Dim_Hospital", "Dimension (hospital metadata & GPS)"),
+                    ("Dim_Blood", "Dimension (8 blood types)"),
+                    ("Fact_Blood", "Fact table (daily inventory metrics)"),
+                    ("Blood_Shortage_Mart", "Data Mart (joined analytical view)"),
+                ]
+            ]
+        )
+        st.dataframe(schema_df, hide_index=True, width="stretch")
+        st.caption(
+            f"ETL Reconciliation: {counts['Stg_Blood']:,} original records → "
+            f"{counts['Fact_Blood']:,} cleaned records "
+            f"({counts['Stg_Blood'] - counts['Fact_Blood']} removed)."
+        )
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Total shortage by blood type")
+        st.bar_chart(
+            dw["by_blood"].set_index("blood_type")["total_shortage"],
+            color=[PRIMARY_COLOR],
+            height=260,
+        )
+    with c2:
+        st.subheader("Monthly units requested vs. shortage")
+        st.bar_chart(
+            dw["by_month"].set_index("month")[["total_requested", "total_shortage"]],
+            stack=False,
+            color=[SECONDARY_COLOR, ACCENT_COLOR],
+            height=260,
+        )
+
+    st.subheader("Total shortage by hospital")
+    st.bar_chart(
+        dw["by_hospital"].set_index("hospital_name")["total_shortage"],
+        color=[ALERT_COLOR],
+        height=260,
+    )
+
+    st.subheader("Interactive OLAP Operations")
+    mart = dw["mart"]
+    olap_op = st.radio(
+        "Operation",
+        ["Roll-up", "Drill-down", "Slice", "Dice"],
+        horizontal=True,
+    )
+
+    if olap_op == "Roll-up":
+        st.caption("Aggregates `Blood_Shortage_Mart` shortages by month.")
+        out = dw["by_month"].rename(
+            columns={
+                "month": "Month",
+                "total_requested": "Total Requested",
+                "total_shortage": "Total Shortage",
+            }
+        )
+        show_table(out, "olap_rollup_monthly.csv")
+    elif olap_op == "Drill-down":
+        st.caption("Breaks down monthly shortages by hospital.")
+        out = dw["drilldown"].rename(
+            columns={
+                "month": "Month",
+                "hospital_name": "Hospital",
+                "total_shortage": "Total Shortage",
+            }
+        )
+        show_table(out, "olap_drilldown_month_hospital.csv")
+    elif olap_op == "Slice":
+        months = sorted(mart["month"].unique().tolist())
+        sel_month = st.selectbox("Select month", months, index=min(2, len(months) - 1))
+        out = mart[mart["month"] == sel_month].copy()
+        st.caption(f"Slice: `month = {sel_month}` ({len(out):,} records)")
+        show_table(out, f"olap_slice_month_{sel_month}.csv")
+    else:
+        hospitals = sorted(mart["hospital_name"].unique().tolist())
+        btypes = sorted(mart["blood_type"].unique().tolist())
+        dc1, dc2 = st.columns(2)
+        sel_hospital = dc1.selectbox("Hospital", hospitals, index=0)
+        default_bt = [b for b in ("A+", "O+") if b in btypes] or btypes[:1]
+        sel_btypes = dc2.multiselect("Blood types", btypes, default=default_bt)
+        if not sel_btypes:
+            st.info("Select at least one blood type to run the Dice query.")
+            return
+        out = mart[
+            (mart["hospital_name"] == sel_hospital) & (mart["blood_type"].isin(sel_btypes))
+        ].copy()
+        st.caption(
+            f"Dice: `hospital_name = '{sel_hospital}'` AND `blood_type IN {tuple(sel_btypes)}` "
+            f"({len(out):,} records)"
+        )
+        show_table(out, "olap_dice.csv")
+
+
 def page_dashboard(df: pd.DataFrame, hospital: str, group: str):
     st.title("Inventory Dashboard")
-    st.caption("Blood inventory overview and exploratory analysis across hospitals")
+    st.caption("Phase 1 · Blood inventory overview and exploratory analysis across hospitals")
 
     min_d, max_d = df["date"].min().date(), df["date"].max().date()
     dates = st.date_input("Date range", (min_d, max_d), min_value=min_d, max_value=max_d)
@@ -423,7 +636,7 @@ def page_dashboard(df: pd.DataFrame, hospital: str, group: str):
 
 def page_prediction(df: pd.DataFrame, bundle: dict, hospital: str, group: str):
     st.title("Next-Day Shortage Prediction")
-    st.caption("Compare Perceptron and Linear SVM forecasts alongside rule-based inventory alerts")
+    st.caption("Phases 2, 4–6 · Perceptron and Linear SVM (SMOTENC-balanced) with Expert System alerts")
 
     latest = bundle["latest_date"]
     row_df = df[
@@ -534,9 +747,16 @@ def page_comparison(bundle: dict):
     y_test = bundle["y_test"]
     n_test = len(y_test)
     n_short = int(y_test.sum())
+    before = bundle["train_before_counts"]
+    after = bundle["train_after_counts"]
     st.caption(
-        f"Chronological test split: target_date ≥ {split_d} · "
+        f"Phases 4–5 · Chronological test split: target_date ≥ {split_d} · "
         f"{n_test:,} test records ({n_short} actual shortages)"
+    )
+    st.info(
+        f"**Phase 2 SMOTENC Class Balancing (training split only):** "
+        f"Before `{before[0]:,}` No Shortage / `{before[1]:,}` Shortage "
+        f"→ After `{after[0]:,}` / `{after[1]:,}` (`{after[0] + after[1]:,}` balanced training records)."
     )
 
     preds = {
@@ -599,7 +819,7 @@ def page_comparison(bundle: dict):
 
 def page_genetic_algorithm(df: pd.DataFrame):
     st.title("Genetic Algorithm — Blood Distribution Optimization")
-    st.caption("Optimal donor-to-recipient transfer minimizing Haversine distance")
+    st.caption("Phase 7 · Optimal donor-to-recipient transfer minimizing Haversine distance")
 
     c1, c2 = st.columns(2)
     available_dates = sorted(df["date"].dt.date.unique(), reverse=True)
@@ -663,7 +883,7 @@ def page_genetic_algorithm(df: pd.DataFrame):
 
 def page_expert_system(df: pd.DataFrame, hospital: str, group: str):
     st.title("Expert System Alerts")
-    st.caption("Rule-based daily inventory monitoring")
+    st.caption("Phase 6 · Rule-based daily inventory monitoring")
 
     available_dates = sorted(df["date"].dt.date.unique(), reverse=True)
     selected_date = st.selectbox("Selected date", available_dates, index=0)
@@ -725,10 +945,11 @@ except (OSError, ValueError, KeyError) as exc:
 
 PAGES = [
     "Dashboard",
+    "Data warehouse",
     "Prediction",
     "Model comparison",
-    "Genetic algorithm",
     "Expert system",
+    "Genetic algorithm",
 ]
 
 with st.sidebar:
@@ -737,11 +958,11 @@ with st.sidebar:
     hospital = "All hospitals"
     group = "All groups"
 
-    if page in {PAGES[0], PAGES[1], PAGES[4]}:
+    if page in {"Dashboard", "Prediction", "Expert system"}:
         names = dict(zip(df["hospital_id"], df["hospital_name"]))
         ids = sorted(names)
         groups = sorted(df["blood_type"].unique())
-        if page != PAGES[1]:
+        if page != "Prediction":
             ids.insert(0, "All hospitals")
             groups.insert(0, "All groups")
         hospital = st.selectbox(
@@ -752,16 +973,18 @@ with st.sidebar:
         group = st.selectbox("Blood group", groups)
 
     st.divider()
-    st.caption("10 hospitals · 8 blood groups · 180 days")
+    st.caption("7 phases · 10 hospitals · 8 blood groups · 180 days")
     st.caption("Academic simulation for decision support only.")
 
-if page == PAGES[0]:
+if page == "Dashboard":
     page_dashboard(df, hospital, group)
-elif page == PAGES[1]:
+elif page == "Data warehouse":
+    page_data_warehouse()
+elif page == "Prediction":
     page_prediction(df, bundle, hospital, group)
-elif page == PAGES[2]:
+elif page == "Model comparison":
     page_comparison(bundle)
-elif page == PAGES[3]:
-    page_genetic_algorithm(df)
-else:
+elif page == "Expert system":
     page_expert_system(df, hospital, group)
+else:
+    page_genetic_algorithm(df)
